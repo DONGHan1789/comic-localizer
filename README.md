@@ -69,3 +69,7 @@ Comic Localizer 把图片型漫画整理成可校对的逐框记录，再把简�
 - **局部重出**。`comic-localizer render work/demo --pages 1 -o work/preview.pdf` 可以只渲染改过的页。修改译文后可复用原图、框坐标和遮罩。
 - **实时看板**。`watch` 仅监听本机。代码自动记录每页的提取、定位、OCR、机翻、AI 重译和回填进度。AI 批次在导出文本时开始计入进度，导入译稿后更新结果。
 - **Codex Skill**。仓库包含 [comic-localizer Skill](.agents/skills/comic-localizer/SKILL.md)，用来启动看板、按批翻译和生成对照 PDF。CLI 可以独立运行。
+
+## License / 许可证
+
+[MIT](LICENSE)
