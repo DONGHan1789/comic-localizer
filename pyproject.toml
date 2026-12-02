@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "comic-localizer"
+version = "0.1.0"
+description = "Local image-comic OCR, translation review, and PDF lettering"
+requires-python = ">=3.11"
+dependencies = [
+    "rapidocr==3.9.2",
+    "onnxruntime>=1.20,<2",
+    "opencv-python>=4.10,<6",
+    "numpy>=2,<3",
+    "pillow>=10,<14",
+    "opencc-python-reimplemented==0.1.7",
+    "reportlab>=4,<6",
+    "fonttools>=4,<5",
+    "filelock>=3.13,<4",
+]
+readme = "README.md"
+
+[project.scripts]
+comic-localizer = "comic_localizer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+comic_localizer = ["dashboard.html", "review.html"]

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>漫画汉化进度</title>
+<style>
+:root { color-scheme:dark; --bg:#121619; --panel:#1c2328; --line:#354149; --text:#eef2f3; --muted:#aebac0; --accent:#a8efd0; --blue:#a9ccff; --amber:#ffdaa1; --red:#ffb5b5 }
+* { box-sizing:border-box }
+body { margin:0; color:var(--text); background:var(--bg); font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif }
+main { max-width:1220px; margin:auto; padding:24px }
+header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px }
+h1,h2,p { margin:0 }
+h1 { font-size:1.6rem }
+h2 { font-size:1rem }
+small,.muted { color:var(--muted) }
+a { color:var(--accent); font-weight:650 }
+a:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+#stages { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:16px }
+article,.pages { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:13px }
+.card-title { display:flex; justify-content:space-between; gap:8px; margin-bottom:6px }
+.number { white-space:nowrap; font-variant-numeric:tabular-nums }
+progress { display:block; appearance:none; width:100%; height:7px; margin:5px 0 8px; border:0; border-radius:8px; background:#303d43; accent-color:#66c99f }
+progress::-webkit-progress-bar { background:#303d43; border-radius:8px }
+progress::-webkit-progress-value { background:#66c99f; border-radius:8px }
+progress::-moz-progress-bar { background:#66c99f; border-radius:8px }
+.activity { display:block; margin-top:5px; min-height:1.5em; color:var(--blue) }
+.scroller { overflow:auto; max-height:50vh; margin-top:8px }
+table { width:100%; border-collapse:collapse; font-size:.91rem; white-space:nowrap }
+th,td { padding:8px; text-align:left; border-bottom:1px solid var(--line) }
+thead { position:sticky; top:0; background:var(--panel) }
+td[data-state="done"] { color:var(--accent) }
+td[data-state="running"] { color:var(--blue) }
+td[data-state="partial"] { color:var(--amber) }
+td[data-state="failed"] { color:var(--red) }
+td[data-state="pending"],td[data-state="skipped"] { color:var(--muted) }
+aside { margin-top:10px }
+@media(max-width:760px) { main { padding:14px } #stages { grid-template-columns:repeat(2,1fr) } }
+@media(max-width:450px) { #stages { grid-template-columns:1fr } header { align-items:flex-start; flex-direction:column; gap:5px } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>漫画汉化进度</h1><p class="muted" id="summary">等待读取任务</p></div>
+    <a id="review" href="/review.html" hidden>打开逐框校对</a>
+  </header>
+  <section id="stages" aria-label="全本进度"></section>
+  <section class="pages">
+    <h2>逐页状态</h2>
+    <div class="scroller"><table>
+      <thead><tr id="titles"><th scope="col">页码</th></tr></thead>
+      <tbody id="pages"></tbody>
+    </table></div>
+  </section>
+  <aside>
+    <small id="pdf" aria-live="polite"></small>
+    <small id="connection" class="muted" aria-live="polite"></small>
+  </aside>
+</main>
+<script>
+"use strict";
+const names = [
+  ["extract","提取原图"], ["locate","定位白框"], ["ocr","OCR"],
+  ["machine","机器翻译"], ["ai","AI 重译"], ["render","回填排版"]
+];
+const status = {pending:"待处理",running:"进行中",done:"已完成",skipped:"跳过",partial:"部分完成",failed:"失败"};
+const pdfLabels = {
+  pending:"PDF 待输出", running:"正在生成 PDF", done:"PDF 已输出",
+  partial:"所选页面的 PDF 已输出", failed:"PDF 输出失败", outdated:"译文已更新，PDF 待重出"
+};
+const byId = id => document.getElementById(id);
+const cards = new Map();
+let lastKey = "";
+for (const [key,title] of names) {
+  const card = document.createElement("article");
+  const row = document.createElement("div");
+  row.className = "card-title";
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  const amount = document.createElement("span");
+  amount.className = "number";
+  amount.textContent = "0 / 0";
+  const progress = document.createElement("progress");
+  progress.max = 1;
+  progress.value = 0;
+  progress.setAttribute("aria-label",title);
+  const detail = document.createElement("small");
+  const activity = document.createElement("small");
+  activity.className = "activity";
+  row.append(heading,amount);
+  card.append(row,progress,detail,activity);
+  byId("stages").append(card);
+  cards.set(key,{amount,progress,detail,activity});
+  const th = document.createElement("th");
+  th.scope = "col";
+  th.textContent = title;
+  byId("titles").append(th);
+}
+
+function display(data) {
+  byId("review").hidden = !data.review_ready;
+  byId("summary").textContent = data.source
+    ? data.source + " · 共 " + data.pages.length + " 页" + (data.prepare === "failed" ? " · 准备失败" : "")
+    : data.job + " · 等待任务开始";
+  for (const [stage] of names) {
+    const entries = data.stages[stage];
+    const {amount,progress,detail,activity} = cards.get(stage);
+    const complete = data.pages.filter(n => entries[n] === "done").length;
+    const skipped = data.pages.filter(n => entries[n] === "skipped").length;
+    const partial = data.pages.filter(n => entries[n] === "partial").length;
+    const failed = data.pages.filter(n => entries[n] === "failed").length;
+    const active = data.pages.filter(n => entries[n] === "running");
+    amount.textContent = (complete + skipped) + " / " + data.pages.length;
+    progress.max = data.pages.length || 1;
+    progress.value = complete + skipped;
+    detail.textContent = [
+      "完成 " + complete, skipped ? "跳过 " + skipped : "",
+      partial ? "部分 " + partial : "", failed ? "失败 " + failed : ""
+    ].filter(Boolean).join(" · ");
+    activity.textContent = active.length
+      ? "处理中 · " + active.slice(0,8).join("、") + (active.length > 8 ? " 等 " + active.length + " 页" : " 页")
+      : "";
+  }
+  const fragment = document.createDocumentFragment();
+  for (const number of data.pages) {
+    const row = document.createElement("tr");
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = number;
+    row.append(label);
+    for (const [stage] of names) {
+      const cell = document.createElement("td");
+      const state = data.stages[stage][number] ?? "pending";
+      cell.dataset.state = state;
+      cell.textContent = status[state];
+      row.append(cell);
+    }
+    fragment.append(row);
+  }
+  byId("pages").replaceChildren(fragment);
+  byId("pdf").textContent = pdfLabels[data.pdf];
+}
+
+async function poll() {
+  try {
+    const response = await fetch("/progress.json",{cache:"no-store"});
+    if (!response.ok) throw Error(response.status);
+    const state = await response.json();
+    const key = state.updated_at + ":" + state.review_ready;
+    if (key !== lastKey) {
+      display(state);
+      lastKey = key;
+    }
+    byId("connection").textContent = state.updated_at
+      ? " · 更新于 " + new Date(state.updated_at).toLocaleTimeString() : " · 已连接";
+  } catch {
+    byId("connection").textContent = " · 连接中断，正在重连";
+  } finally {
+    setTimeout(poll,650);
+  }
+}
+poll();
+</script>
+</body>
+</html>

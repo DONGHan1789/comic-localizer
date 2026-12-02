@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逐框校对</title>
+<style>
+:root { color-scheme: dark; --bg:#121619; --panel:#1c2328; --line:#354149; --text:#eef2f3; --muted:#aebac0; --accent:#a8efd0; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif }
+header { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:17px 26px; border-bottom:1px solid var(--line) }
+h1,h2,p { margin:0 }
+h1 { font-size:1.34rem }
+h2 { font-size:1rem }
+small,.meta { color:var(--muted) }
+main { display:grid; grid-template-columns:minmax(230px,290px) minmax(320px,1fr) minmax(310px,380px); gap:16px; padding:17px 22px }
+section,nav { padding:13px; background:var(--panel); border:1px solid var(--line); border-radius:9px; min-width:0 }
+label { display:block; margin-bottom:8px; color:var(--muted) }
+button,input,textarea { font:inherit; border:1px solid var(--line); border-radius:6px; color:var(--text); background:var(--bg) }
+button { cursor:pointer; padding:8px 12px }
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+input,textarea { display:block; width:100%; resize:vertical; padding:9px }
+#list { display:grid; gap:5px; max-height:calc(100vh - 190px); overflow:auto; margin-top:9px }
+#list button { width:100%; text-align:left; padding:8px; display:grid; gap:2px }
+#list button[aria-current="true"] { border-color:var(--accent); color:var(--accent) }
+#list span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#image-panel .bar { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px }
+a { color:var(--accent) }
+#viewport { overflow:auto; max-height:calc(100vh - 165px); background:#0a0e10; border-radius:5px }
+#stage { position:relative; width:100% }
+#original { width:100%; height:auto; display:block }
+#highlight { position:absolute; border:2px solid #06bd80; box-shadow:0 0 0 1px #062b1e; background:#2be89122; pointer-events:none }
+#versions { display:grid; gap:9px; margin:12px 0 }
+.version { padding:9px 10px; background:var(--bg); border-radius:5px }
+.version p { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:4px }
+#save { color:#0d241a; background:var(--accent); border-color:var(--accent); font-weight:650; white-space:nowrap }
+#save:disabled { opacity:.48; cursor:default }
+#revision { display:block; max-width:55vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#coords { font-variant-numeric:tabular-nums }
+[hidden] { display:none !important }
+@media(max-width:1050px) { main { grid-template-columns:190px minmax(300px,1fr); } #edit-panel { grid-column:2 } nav { grid-row:span 2 } }
+@media(max-width:680px) { header { padding:12px; flex-wrap:wrap } main { display:flex; flex-direction:column; padding:10px } #list { max-height:190px; } #viewport { max-height:64vh } }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>逐框校对</h1><small id="revision"></small></div>
+  <button id="save" type="button" disabled>导出修正补丁</button>
+</header>
+<main>
+  <nav aria-label="对白位置">
+    <label for="search">搜索任意版本、页码或编号</label>
+    <input id="search" type="search" autocomplete="off">
+    <p class="meta" id="count" aria-live="polite"></p>
+    <div id="list"></div>
+  </nav>
+  <section id="image-panel" aria-label="原图定位">
+    <div class="bar"><h2 id="page-label">原图</h2><a id="original-link" target="_blank" rel="noopener" hidden>打开原图</a></div>
+    <div id="viewport"><div id="stage">
+      <img id="original" alt="" hidden>
+      <div id="highlight" hidden></div>
+    </div></div>
+  </section>
+  <section id="edit-panel" aria-label="文字版本">
+    <h2 id="region-label">选择一处对白</h2>
+    <p class="meta" id="coords"></p>
+    <div id="versions"></div>
+    <div id="edit" hidden>
+      <label for="correction">校对修正稿</label>
+      <textarea id="correction" rows="4" spellcheck="false"></textarea>
+      <small>清空后回退到 AI 译文、机翻或原图。导出补丁后用 CLI 应用。</small>
+    </div>
+  </section>
+</main>
+<script type="application/json" id="archive"><!-- ARCHIVE_JSON --></script>
+<script>
+"use strict";
+const archive = JSON.parse(document.querySelector("#archive").textContent);
+const byId = id => document.getElementById(id);
+const list = byId("list");
+const search = byId("search");
+const picture = byId("original");
+const highlight = byId("highlight");
+const correction = byId("correction");
+const save = byId("save");
+const versions = [["ocr","OCR 原文"],["machine","机器翻译"],["ai","AI 重译"]];
+const items = archive.pages.flatMap(page =>
+  page.regions.map(region => ({page, region}))
+);
+const drafts = new Map();
+let current;
+let exported = "";
+let exitWarning = false;
+byId("revision").textContent = archive.source + " · 修订 " + archive.revision;
+
+function drawList() {
+  const query = search.value.trim().toLocaleLowerCase();
+  const matches = items.filter(({page,region}) => !query || [
+    region.id, String(page.number), "第" + page.number + "页",
+    ...Object.values(region.texts), drafts.get(region.id)
+  ].some(value => value && value.toLocaleLowerCase().includes(query)));
+  byId("count").textContent = matches.length + " / " + items.length + " 处";
+  list.replaceChildren(...matches.map(item => {
+    const {page,region} = item;
+    const button = document.createElement("button");
+    const label = document.createElement("small");
+    const text = document.createElement("span");
+    label.textContent = "第 " + page.number + " 页 · " + region.id;
+    text.textContent = (drafts.has(region.id) ? drafts.get(region.id) : region.texts.corrected)
+      || region.texts.ai || region.texts.machine || region.texts.ocr || "未识别到文字";
+    button.append(label,text);
+    button.setAttribute("aria-current", String(current?.region.id === region.id));
+    button.addEventListener("click", () => select(item, true));
+    return button;
+  }));
+}
+
+function centerHighlight() {
+  const viewport = byId("viewport");
+  viewport.scrollTop = Math.max(0, highlight.offsetTop - (viewport.clientHeight - highlight.offsetHeight) / 2);
+}
+
+function select(item, updateUrl) {
+  current = item;
+  const {page,region} = item;
+  const [l,t,r,b] = region.bbox;
+  highlight.style.left = 100*l/page.width + "%";
+  highlight.style.top = 100*t/page.height + "%";
+  highlight.style.width = 100*(r-l)/page.width + "%";
+  highlight.style.height = 100*(b-t)/page.height + "%";
+  picture.hidden = false;
+  highlight.hidden = false;
+  picture.width = page.width;
+  picture.height = page.height;
+  picture.alt = "第 " + page.number + " 页原图";
+  if (picture.getAttribute("src") !== page.image) {
+    picture.onload = centerHighlight;
+    picture.src = page.image;
+  } else {
+    requestAnimationFrame(centerHighlight);
+  }
+  const link = byId("original-link");
+  link.href = page.image;
+  link.hidden = false;
+  const ref = page.source_ref.mobi_record === undefined ? page.source_ref.image_file
+    : "MOBI 记录 " + page.source_ref.mobi_record;
+  byId("page-label").textContent = "第 " + page.number + " 页 · " + ref;
+  byId("region-label").textContent = region.id;
+  byId("coords").textContent = "[" + region.bbox.join(", ") + "] px · OCR " +
+    Math.round(region.ocr_confidence * 100) + "%";
+  byId("versions").replaceChildren(...versions.map(([key,title]) => {
+    const block = document.createElement("div");
+    const name = document.createElement("small");
+    const text = document.createElement("p");
+    block.className = "version";
+    name.textContent = title;
+    text.textContent = region.texts[key] ?? "尚无";
+    block.append(name,text);
+    return block;
+  }));
+  const fallback = region.texts.ai ?? region.texts.machine ?? "";
+  correction.value = drafts.has(region.id) ? drafts.get(region.id) ?? "" : region.texts.corrected ?? fallback;
+  byId("edit").hidden = false;
+  if (updateUrl) {
+    try { history.replaceState(null,"","#" + region.id); }
+    catch { location.hash = region.id; }
+  }
+  drawList();
+}
+
+search.addEventListener("input", drawList);
+function serializedDrafts() {
+  return JSON.stringify(Object.fromEntries(drafts));
+}
+correction.addEventListener("input", () => {
+  const {region} = current;
+  const value = correction.value.trim() || null;
+  const initial = region.texts.corrected ?? region.texts.ai ?? region.texts.machine ?? null;
+  if (value === initial || (value === null && region.texts.corrected === null)) drafts.delete(region.id);
+  else drafts.set(region.id,value);
+  save.disabled = drafts.size === 0;
+  exitWarning = drafts.size > 0 && serializedDrafts() !== exported;
+});
+save.addEventListener("click", () => {
+  const patch = {
+    schema_version:archive.schema_version,
+    job_id:archive.job_id,
+    base_revision:archive.revision,
+    version:"corrected",
+    changes:Object.fromEntries(drafts)
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(patch,null,2) + "\n"],{type:"application/json"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "corrections-r" + archive.revision + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),1000);
+  exported = serializedDrafts();
+  exitWarning = false;
+});
+window.addEventListener("beforeunload", event => {
+  if (exitWarning) event.preventDefault();
+});
+window.addEventListener("hashchange", () => {
+  const item = items.find(({region}) => "#" + region.id === location.hash);
+  if (item && item !== current) select(item,false);
+});
+const first = items.find(({region}) => "#" + region.id === location.hash) ?? items[0];
+if (first) select(first,false);
+else drawList();
+</script>
+</body>
+</html>

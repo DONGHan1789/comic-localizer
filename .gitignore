@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+work/
+output/
+tmp/
+.env
+*.lock
+*.progress.json
+*.mobi
+*.azw3
+*.cbz
+*.pdf
